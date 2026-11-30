@@ -6,6 +6,7 @@ if(!defined('COINSNAP_SERVER_PATH')){define( 'COINSNAP_SERVER_PATH', 'stores' );
 
 require_once(DIR_EXTENSION.'coinsnap/library/loader.php');
 require_once(DIR_EXTENSION.'coinsnap/system/library/coinsnap/ApiReason.php');
+require_once(DIR_EXTENSION.'coinsnap/system/library/coinsnap/WebhookState.php');
 use Coinsnap\Client\Webhook;
 
 class Coinsnap extends \Opencart\System\Engine\Controller {	
@@ -275,6 +276,11 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
 		} else {
 			$data['error_warning'] = '';
 		}
+		// Configured, but without the webhook of this provider and store: the storefront refuses payments.
+		if ($data['error_warning'] === '' && (string) $this->getStoreId() !== ''
+			&& !\CoinsnapOpencart\WebhookState::connected($this->config->get('payment_coinsnap_webhook'), $this->getProvider(), (string) $this->getStoreId())) {
+			$data['error_warning'] = $this->language->get('text_webhook_not_connected');
+		}
 		
 		/*
 		 * Navigation
@@ -341,11 +347,13 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
                 // An API error is not "no webhook": registering now would replace a working secret.
                 $webhookExists = null;
                 $this->logWebhookRefusal('webhook check failed', $e);
-                $json['error'] = $this->webhookError();
+                $webhookProblem = 'text_saved_not_checked';
             }
             if ($webhookExists === false) {
                 if (! $this->registerWebhook($api_url, $api_key, $store_id, $provider)) {
-                    $json['error'] = $this->webhookError();
+                    // The server has no webhook of ours for this store, so a stored one is of no use any more.
+                    $this->model_setting_setting->editValue('payment_coinsnap', 'payment_coinsnap_webhook', '');
+                    $webhookProblem = 'text_saved_not_connected';
                 }
                 else {
                     $json['info'] = 'Webhook is successfully registered';
@@ -353,6 +361,10 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
             }
             elseif ($webhookExists === true) {
                 $json['info'] = 'Webhook exists';
+            }
+            // The storefront starts payments only with the webhook of this provider and store.
+            if (!\CoinsnapOpencart\WebhookState::connected($this->model_setting_setting->getValue('payment_coinsnap_webhook'), $provider, (string) $store_id)) {
+                $webhookProblem = 'text_saved_not_connected';
             }
             
             $client = new \Coinsnap\Client\Invoice($api_url, $api_key);
@@ -391,7 +403,13 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
                     $connectionData = $this->language->get('error_no_payment_method');
             }
                     
-            $json['success'] = $this->language->get('text_success') . ' '. $connectionData;			
+            // One outcome: never a success message next to a webhook error.
+            if (isset($webhookProblem)) {
+                $json['error'] = sprintf($this->language->get($webhookProblem), $this->webhookReason());
+            }
+            else {
+                $json['success'] = $this->language->get('text_success') . ' '. $connectionData;
+            }
         }
         else {							
             $json['error'] = $this->error['warning'] ?? '';
@@ -551,13 +569,12 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
         $this->log->write('Coinsnap: '.$what.' (status '.(int)$e->getCode().')'.($this->webhookRefusal !== '' ? ': '.$this->webhookRefusal : ''));
     }
 
-    // The page inserts the message as HTML, so the server's reason is escaped.
-    private function webhookError(): string {
-        $error = $this->language->get('error_webhook');
-        if ($this->webhookRefusal !== '') {
-            $error .= '. '.$this->language->get('text_webhook_reason').' '.htmlspecialchars($this->webhookRefusal, ENT_QUOTES, 'UTF-8');
+    // ": <the server's reason>." or "." for the message; the page inserts it as HTML, so the reason is escaped.
+    private function webhookReason(): string {
+        if ($this->webhookRefusal === '') {
+            return '.';
         }
-        return $error;
+        return ': '.rtrim(htmlspecialchars($this->webhookRefusal, ENT_QUOTES, 'UTF-8'), '.').'.';
     }
 
     // Empty key fields keep the stored keys; a changed BTCPay URL never gets the stored BTCPay key.

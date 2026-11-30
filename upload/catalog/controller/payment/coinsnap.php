@@ -10,6 +10,8 @@ require_once(DIR_EXTENSION.'coinsnap/library/loader.php');
 require_once(DIR_EXTENSION.'coinsnap/system/library/coinsnap/Signature.php');
 require_once(DIR_EXTENSION.'coinsnap/system/library/coinsnap/InvoiceDecision.php');
 require_once(DIR_EXTENSION.'coinsnap/system/library/coinsnap/InvoiceData.php');
+require_once(DIR_EXTENSION.'coinsnap/system/library/coinsnap/WebhookState.php');
+require_once(DIR_EXTENSION.'coinsnap/system/library/coinsnap/ApiReason.php');
 
 use CoinsnapOpencart\InvoiceData;
 use CoinsnapOpencart\InvoiceDecision;
@@ -99,17 +101,7 @@ class Coinsnap extends \Opencart\System\Engine\Controller	{
 
     // The secret of the webhook registered for the configured provider and store; '' rejects every webhook.
     private function webhookSecret(): string {
-        $webhook = json_decode((string) $this->config->get('payment_coinsnap_webhook'), true);
-        if (!is_array($webhook) || !is_string($webhook['secret'] ?? null)) {
-            return '';
-        }
-        // Webhooks saved before 1.3.0 carry no provider or store; they keep working until the settings are saved again.
-        if (isset($webhook['provider']) || isset($webhook['store_id'])) {
-            if (($webhook['provider'] ?? '') !== $this->getProvider() || (string) ($webhook['store_id'] ?? '') !== (string) $this->getStoreId()) {
-                return '';
-            }
-        }
-        return $webhook['secret'];
+        return \CoinsnapOpencart\WebhookState::secret($this->config->get('payment_coinsnap_webhook'), $this->getProvider(), (string) $this->getStoreId());
     }
 
     private function requestHeader(string $name): string {
@@ -236,7 +228,7 @@ class Coinsnap extends \Opencart\System\Engine\Controller	{
     }
 
     public function getApiUrl() {
-        return ($this->getProvider() === 'btcpay')? $this->config->get('payment_coinsnap_btcpay_server_url') : 'https://app.coinsnap.io';
+        return ($this->getProvider() === 'btcpay')? $this->config->get('payment_coinsnap_btcpay_server_url') : COINSNAP_SERVER_URL;
     }
 
     public function getStoreId() {
@@ -330,6 +322,13 @@ class Coinsnap extends \Opencart\System\Engine\Controller	{
             return;
         }
 
+        // Without the webhook the shop is never told about the payment and the order is never placed: no invoice is created.
+        if ($this->webhookSecret() === '') {
+            $this->log->write('Coinsnap: payment not started for order '.(int) $order_id.': the webhook is not connected. Save the extension settings to connect it.');
+            $this->response->setOutput('The payment could not be started. Please try again later.');
+            return;
+        }
+
         // The order total is stored in the default currency; convert it to the currency the customer pays in.
         $amount = round((float) $this->currency->format($order_info['total'], $order_info['currency_code'], $order_info['currency_value'], false), 2);
         $buyerEmail = trim((string) $order_info['email']) !== '' ? (string) $order_info['email'] : null;
@@ -388,7 +387,8 @@ class Coinsnap extends \Opencart\System\Engine\Controller	{
                 ''
             )->getData();
         } catch (\Throwable $e) {
-            $this->log->write('Coinsnap: invoice creation failed for order '.(int) $order_id.' (status '.(int) $e->getCode().')');
+            $reason = \CoinsnapOpencart\ApiReason::of($e);
+            $this->log->write('Coinsnap: invoice creation failed for order '.(int) $order_id.' (status '.(int) $e->getCode().')'.($reason !== '' ? ': '.$reason : ''));
             $invoiceData = [];
         }
 

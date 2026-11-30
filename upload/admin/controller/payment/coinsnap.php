@@ -5,11 +5,15 @@ if(!defined('COINSNAP_API_PATH')){define( 'COINSNAP_API_PATH', '/api/v1/');}
 if(!defined('COINSNAP_SERVER_PATH')){define( 'COINSNAP_SERVER_PATH', 'stores' );}
 
 require_once(DIR_EXTENSION.'coinsnap/library/loader.php');
+require_once(DIR_EXTENSION.'coinsnap/system/library/coinsnap/ApiReason.php');
+require_once(DIR_EXTENSION.'coinsnap/system/library/coinsnap/WebhookState.php');
 use Coinsnap\Client\Webhook;
 
 class Coinsnap extends \Opencart\System\Engine\Controller {	
 	
     private $error = array();		
+    // Why the payment server refused the last webhook request; shown to the merchant next to the error.
+    private $webhookRefusal = '';
     public const COINSNAP_WEBHOOK_EVENTS = ['New','Expired','Settled','Processing'];
     public const BTCPAY_WEBHOOK_EVENTS = ['InvoiceCreated','InvoiceExpired','InvoiceSettled','InvoiceProcessing'];
 	
@@ -272,6 +276,11 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
 		} else {
 			$data['error_warning'] = '';
 		}
+		// Configured, but without the webhook of this provider and store: the storefront refuses payments.
+		if ($data['error_warning'] === '' && (string) $this->getStoreId() !== ''
+			&& !\CoinsnapOpencart\WebhookState::connected($this->config->get('payment_coinsnap_webhook'), $this->getProvider(), (string) $this->getStoreId())) {
+			$data['error_warning'] = $this->language->get('text_webhook_not_connected');
+		}
 		
 		/*
 		 * Navigation
@@ -337,11 +346,14 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
             } catch (\Throwable $e) {
                 // An API error is not "no webhook": registering now would replace a working secret.
                 $webhookExists = null;
-                $json['error'] = $this->language->get('error_webhook');
+                $this->logWebhookRefusal('webhook check failed', $e);
+                $webhookProblem = 'text_saved_not_checked';
             }
             if ($webhookExists === false) {
                 if (! $this->registerWebhook($api_url, $api_key, $store_id, $provider)) {
-                    $json['error'] = $this->language->get('error_webhook');
+                    // The server has no webhook of ours for this store, so a stored one is of no use any more.
+                    $this->model_setting_setting->editValue('payment_coinsnap', 'payment_coinsnap_webhook', '');
+                    $webhookProblem = 'text_saved_not_connected';
                 }
                 else {
                     $json['info'] = 'Webhook is successfully registered';
@@ -349,6 +361,10 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
             }
             elseif ($webhookExists === true) {
                 $json['info'] = 'Webhook exists';
+            }
+            // The storefront starts payments only with the webhook of this provider and store.
+            if (!\CoinsnapOpencart\WebhookState::connected($this->model_setting_setting->getValue('payment_coinsnap_webhook'), $provider, (string) $store_id)) {
+                $webhookProblem = 'text_saved_not_connected';
             }
             
             $client = new \Coinsnap\Client\Invoice($api_url, $api_key);
@@ -387,7 +403,13 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
                     $connectionData = $this->language->get('error_no_payment_method');
             }
                     
-            $json['success'] = $this->language->get('text_success') . ' '. $connectionData;			
+            // One outcome: never a success message next to a webhook error.
+            if (isset($webhookProblem)) {
+                $json['error'] = sprintf($this->language->get($webhookProblem), $this->webhookReason());
+            }
+            else {
+                $json['success'] = $this->language->get('text_success') . ' '. $connectionData;
+            }
         }
         else {							
             $json['error'] = $this->error['warning'] ?? '';
@@ -536,9 +558,23 @@ class Coinsnap extends \Opencart\System\Engine\Controller {
 
         } catch (\Throwable $e) {
             // No echo and no stored webhook in the message: it holds the secret.
-            $this->log->write('Coinsnap: webhook could not be registered (status '.(int)$e->getCode().')');
+            $this->logWebhookRefusal('webhook could not be registered', $e);
             return false;
         }
+    }
+
+    // Logs the HTTP status and the server's reason only: never keys, secrets, headers or request bodies.
+    private function logWebhookRefusal(string $what, \Throwable $e): void {
+        $this->webhookRefusal = \CoinsnapOpencart\ApiReason::of($e);
+        $this->log->write('Coinsnap: '.$what.' (status '.(int)$e->getCode().')'.($this->webhookRefusal !== '' ? ': '.$this->webhookRefusal : ''));
+    }
+
+    // ": <the server's reason>." or "." for the message; the page inserts it as HTML, so the reason is escaped.
+    private function webhookReason(): string {
+        if ($this->webhookRefusal === '') {
+            return '.';
+        }
+        return ': '.rtrim(htmlspecialchars($this->webhookRefusal, ENT_QUOTES, 'UTF-8'), '.').'.';
     }
 
     // Empty key fields keep the stored keys; a changed BTCPay URL never gets the stored BTCPay key.

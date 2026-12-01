@@ -81,7 +81,7 @@ $convert = function ($value) {
 $extra = [
     'orderUrl' => 'http://shop.example/admin/index.php?route=sale/order.info&order_id=17',
     'platformVersion' => '4.0.2.3',
-    'pluginVersion' => '1.3.0',
+    'pluginVersion' => '1.3.1',
     'language' => 'en-gb',
     'couponCode' => '2222',
 ];
@@ -106,7 +106,7 @@ foreach (['coinsnap' => 'https://app.coinsnap.io', 'btcpay' => 'https://btcpay.e
         'orderUrl' => 'http://shop.example/admin/index.php?route=sale/order.info&order_id=17',
         'platform' => 'opencart',
         'platformVersion' => '4.0.2.3',
-        'pluginVersion' => '1.3.0',
+        'pluginVersion' => '1.3.1',
         'storeName' => 'Your Store',
         'customerName' => 'Ada Lovelace',
         'buyerName' => 'Ada Lovelace',

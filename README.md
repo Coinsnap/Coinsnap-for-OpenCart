@@ -162,6 +162,15 @@ Use the support area in your Coinsnap merchant account or join the official [Coi
 
 ## Changelog
 
+### 1.3.1 — 2026-12-01
+
+- Fix: A new Coinsnap store (one with no webhook yet) could not be connected: saving the settings ended with "Unable to register Webhook URL, check Store ID and API Key" and the webhook was never registered. The webhook is now registered when the settings are saved.
+- Fix: When the payment server refuses the webhook, the settings page says why (for example: the shop address is not HTTPS, it cannot be reached, the store's webhook limit is reached) and the reason is written to the log. Saving shows one result: saved, or saved but the webhook is not connected.
+- Fix: Without a connected webhook no payment is started: the buyer sees the "could not be started" message instead of paying an invoice for which the order would never be placed. The settings page shows a warning while the webhook is not connected; save the settings to connect it. Webhooks stored by earlier versions keep working.
+- Fix: Coinsnap payments no longer need the CoinGecko exchange rate service. Before, the buyer saw "The payment provider cannot be reached" and no payment page while that service was down or rate-limited. The rates are now loaded for BTCPay Server only.
+- Fix: BTCPay Server checkout works on PHP 7.4 again. Before, it showed "API connection is not established".
+- Update: Invoices now carry the order details (buyer's email, phone and billing address, products, coupon, discount, shipping and tax totals, order comment, link to the order in the admin), so the merchant sees in Coinsnap or BTCPay Server what was bought and by whom. The link to the order is sent once the settings have been saved after the update.
+
 ### 1.3.0
 
 - Security: Webhooks are verified with the timestamped `X-Coinsnap-Signature` header (Coinsnap) or `BTCPay-Sig` (BTCPay Server), with a timing-safe comparison. A missing webhook secret rejects every webhook.
